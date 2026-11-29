@@ -138,6 +138,7 @@ of output per chunk, so any GPU under that line runs in real-time.
 
 | GPU         | Latency / 5-frame chunk | Real-time factor |
 | ----------- | ----------------------- | ---------------- |
+| RTX PRO 6000 Blackwell Max-Q (300 W) | 58–61 ms | 3.3× |
 | L40         | 84 ms                   | 2.4×             |
 | A100        | 91 ms                   | 2.2×             |
 | RTX 4060 Ti | 166 ms                  | 1.2×             |
