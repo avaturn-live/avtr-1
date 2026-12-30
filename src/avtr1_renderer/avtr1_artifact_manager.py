@@ -95,6 +95,25 @@ def get_trt_engine_path(
     return get_storage_root(version) / cfg.TRT_ENGINES[engine_name]
 
 
+def find_trt_engine(
+    engine_name: str,
+    *,
+    version: ModuleType | None = None,
+) -> Path | None:
+    """Path of the built TRT engine for ``engine_name``, or ``None``.
+
+    An INT8 build (``{engine_name}_int8`` in ``TRT_ENGINES``) is used in place
+    of the FP16 build when both exist.
+    """
+    cfg = _cfg(version)
+    for name in (f"{engine_name}_int8", engine_name):
+        if name in cfg.TRT_ENGINES:
+            path = get_trt_engine_path(name, version=version)
+            if path.is_file():
+                return path
+    return None
+
+
 def find_engine_or_onnx(
     engine_name: str,
     onnx_artifact: str,
@@ -108,7 +127,7 @@ def find_engine_or_onnx(
         onnx_artifact: Key in ``HF_ARTIFACTS`` for the ONNX fallback.
         version:       Config module; defaults to ``latest``.
     """
-    engine_path = get_trt_engine_path(engine_name, version=version)
-    if engine_path.is_file():
+    engine_path = find_trt_engine(engine_name, version=version)
+    if engine_path is not None:
         return engine_path
     return get_artifact_manager(version).get_artifact_path(onnx_artifact)

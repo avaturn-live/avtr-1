@@ -36,6 +36,7 @@ import torch
 
 from avtr1_renderer.avtr1_artifact_manager import (
     find_engine_or_onnx,
+    find_trt_engine,
     get_artifact_manager,
     get_trt_engine_path, get_storage_root,
 )
@@ -177,8 +178,8 @@ class Pipeline[StateT]:
         )
 
         # Warp needs the grid-sample plugin when running in TRT mode.
-        warp_trt = get_trt_engine_path("warp_network")
-        if warp_trt.is_file():
+        warp_trt = find_trt_engine("warp_network")
+        if warp_trt is not None:
             plugin_path = mgr.storage_path("warp_plugin")
             warp = load_engine(
                 warp_trt, WarpInput, WarpOutput,

@@ -23,6 +23,7 @@ Usage:
     pixi run python scripts/build_renderer_engines.py decoder     # build one
     pixi run python scripts/build_renderer_engines.py warp modnet
     pixi run python scripts/build_renderer_engines.py --max-batch 8
+    pixi run python scripts/build_renderer_engines.py --no-int8   # FP16 decoder and warp on sm89
 
 The exploratory originals are kept under ``scratchbook/surgery/`` for
 reference; the runtime path consumes the engines this script writes.
@@ -211,6 +212,7 @@ def _build_decoder(
     *,
     max_batch: int,
     fp16: bool,
+    int8: bool = False,
 ) -> None:
     """Decoder needs no graph surgery — just relabel its batch dim to dynamic.
 
@@ -262,6 +264,9 @@ def _build_decoder(
     if fp16:
         config.set_flag(trt.BuilderFlag.FP16)
         config.set_flag(trt.BuilderFlag.PREFER_PRECISION_CONSTRAINTS)
+    if int8:
+        # Explicit quantization: the ONNX carries the Q/DQ scales.
+        config.set_flag(trt.BuilderFlag.INT8)
 
     profile = builder.create_optimization_profile()
     profile.set_shape(
@@ -378,6 +383,7 @@ def _build_warp(
     *,
     max_batch: int,
     fp16: bool,
+    int8: bool = False,
 ) -> None:
     print(f"[warp] loading {onnx_path}")
     model = onnx.load(str(onnx_path))
@@ -407,6 +413,9 @@ def _build_warp(
     if fp16:
         config.set_flag(trt.BuilderFlag.FP16)
         config.set_flag(trt.BuilderFlag.PREFER_PRECISION_CONSTRAINTS)
+    if int8:
+        # Explicit quantization: the ONNX carries the Q/DQ scales.
+        config.set_flag(trt.BuilderFlag.INT8)
 
     profile = builder.create_optimization_profile()
     profile.set_shape(
@@ -702,6 +711,14 @@ def main(argv: list[str] | None = None) -> None:
                              "default writes each engine to its storage subdir under AVTR1_LOCAL_STORAGE")
     parser.add_argument("--max-batch", type=int, default=5)
     parser.add_argument("--no-fp16", action="store_true", help="Build fp32 engines")
+    parser.add_argument(
+        "--int8",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="INT8 decoder and warp from the Q/DQ ONNX graphs (engines named *_int8.engine). "
+        "Default: on for sm89 GPUs (RTX 4090, L4, L40S), off otherwise. "
+        "--decoder-onnx / --warp-onnx must then be Q/DQ graphs.",
+    )
     args = parser.parse_args(argv)
 
     from avtr1_renderer.avtr1_artifact_manager import get_artifact_manager, get_trt_engine_path
@@ -723,24 +740,30 @@ def main(argv: list[str] | None = None) -> None:
     if args.out_dir is not None:
         args.out_dir.mkdir(parents=True, exist_ok=True)
 
-    if torch.cuda.is_available():
-        cap = torch.cuda.get_device_capability()
+    cap = torch.cuda.get_device_capability() if torch.cuda.is_available() else None
+    if cap is not None:
         print(f"GPU compute capability: sm{cap[0]}{cap[1]}")
-    print(f"Max batch: {args.max_batch}    fp16: {fp16}")
+    int8 = args.int8 if args.int8 is not None else cap == (8, 9)
+    q_suffix = "int8" if int8 else suffix
+    print(f"Max batch: {args.max_batch}    fp16: {fp16}    int8 (decoder, warp): {int8}")
     print(f"Building: {', '.join(requested)}\n")
 
     written: list[Path] = []
 
     if "decoder" in requested:
-        out = _out("decoder", f"decoder_b5_{suffix}.engine")
+        name = "decoder_int8" if int8 else "decoder"
+        out = _out(name, f"decoder_b5_{q_suffix}.engine")
         out.parent.mkdir(parents=True, exist_ok=True)
-        _build_decoder(_onnx(args.decoder_onnx, "decoder_onnx"), out, max_batch=args.max_batch, fp16=fp16)
+        onnx_path = _onnx(args.decoder_onnx, "decoder_int8_onnx" if int8 else "decoder_onnx")
+        _build_decoder(onnx_path, out, max_batch=args.max_batch, fp16=fp16, int8=int8)
         written.append(out)
     if "warp" in requested:
-        out = _out("warp_network", f"warp_network_b5_{suffix}.engine")
+        name = "warp_network_int8" if int8 else "warp_network"
+        out = _out(name, f"warp_network_b5_{q_suffix}.engine")
         out.parent.mkdir(parents=True, exist_ok=True)
         plugin = args.warp_plugin if args.warp_plugin is not None else mgr.storage_path("warp_plugin")
-        _build_warp(_onnx(args.warp_onnx, "warp_network_onnx"), out, plugin, max_batch=args.max_batch, fp16=fp16)
+        onnx_path = _onnx(args.warp_onnx, "warp_network_int8_onnx" if int8 else "warp_network_onnx")
+        _build_warp(onnx_path, out, plugin, max_batch=args.max_batch, fp16=fp16, int8=int8)
         written.append(out)
     if "modnet" in requested:
         out = _out("modnet", f"modnet_b5_{suffix}.engine")

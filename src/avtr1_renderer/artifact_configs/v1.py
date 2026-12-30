@@ -12,8 +12,8 @@ Storage layout under ``{AVTR1_LOCAL_STORAGE}/{HF_REVISION}/`` (or
         face_landmarker.task         # MediaPipe FaceLandmarker
         libgrid_sample_3d_plugin.so  # locally built TRT plugin (not CC-specific)
     renderer_runtime_artifacts_cc/   # locally built, CC-specific TRT engines
-        decoder_b5_fp16.engine
-        warp_network_b5_fp16.engine
+        decoder_b5_fp16.engine        # or decoder_b5_int8.engine
+        warp_network_b5_fp16.engine   # or warp_network_b5_int8.engine
         stitch_network_b5_fp16.engine
         modnet_b5_fp16.engine
     speech2motion_runtime_artifacts_cc/
@@ -23,6 +23,8 @@ Storage layout under ``{AVTR1_LOCAL_STORAGE}/{HF_REVISION}/`` (or
         avtr1_decode_fp16.engine
     build_artifacts/                 # ONNX + TorchScript sources for building TRT engines
         decoder.onnx
+        decoder_int8_qdq.onnx
+        warp_network_int8_qdq.onnx
         warp_network.onnx
         warp_network_ori.onnx
         stitch_network.onnx
@@ -96,6 +98,9 @@ BUILD_ARTIFACTS: dict[str, ArtifactSource] = {
     "warp_network_ori_onnx": _ditto("build_artifacts/warp_network_ori.onnx", "warp_network_ori.onnx"),
     "stitch_network_onnx":   _ditto("build_artifacts/stitch_network.onnx",   "stitch_network.onnx"),
     "modnet_onnx":           ArtifactSource("build_artifacts/modnet.onnx"),
+    # INT8 Q/DQ graphs of the decoder and warp (explicit quantization).
+    "decoder_int8_onnx":     ArtifactSource("build_artifacts/decoder_int8_qdq.onnx"),
+    "warp_network_int8_onnx": ArtifactSource("build_artifacts/warp_network_int8_qdq.onnx"),
     # From avtr1 HF repo — avtr1-specific models
     "hubert_onnx":           ArtifactSource("build_artifacts/hubert-lbs-avtr1.onnx"),
     "avtr1_scripted":         ArtifactSource("build_artifacts/avtr1.scripted.pt"),
@@ -115,6 +120,9 @@ HF_ARTIFACTS: dict[str, ArtifactSource] = {
 TRT_ENGINES: dict[str, str] = {
     "decoder":        "renderer_runtime_artifacts_cc/decoder_b5_fp16.engine",
     "warp_network":   "renderer_runtime_artifacts_cc/warp_network_b5_fp16.engine",
+    # INT8 builds. When one exists, it is used in place of the FP16 engine.
+    "decoder_int8":      "renderer_runtime_artifacts_cc/decoder_b5_int8.engine",
+    "warp_network_int8": "renderer_runtime_artifacts_cc/warp_network_b5_int8.engine",
     "stitch_network": "renderer_runtime_artifacts_cc/stitch_network_b5_fp16.engine",
     "modnet":         "renderer_runtime_artifacts_cc/modnet_b5_fp16.engine",
     "hubert_lbs":     "speech2motion_runtime_artifacts_cc/hubert_lbs_fp16.engine",
