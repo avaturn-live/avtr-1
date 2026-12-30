@@ -11,7 +11,7 @@ them.
 
 Submodules:
 - ``components.<name>`` -- generic atoms (HuBERT, gesture decoder,
-  face detection / landmarks, putback, source-crop math).
+  face landmarker, putback, source-crop math).
 - ``components.liveportrait`` -- the LivePortrait family
   (appearance / motion extractors, warp / stitch / SPADE decoder,
   motion-stitch math).

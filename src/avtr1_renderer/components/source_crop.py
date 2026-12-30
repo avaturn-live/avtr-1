@@ -3,7 +3,7 @@
 
 """Source-image crop pipeline.
 
-Given a portrait image and the 203-point landmarks, this module computes the
+Given a portrait image and its 478 MediaPipe landmarks, this module computes the
 512x512 face crop and the crop->original affine ``M_c2o``. The crop region is
 defined by a similarity transform that places the eye-center / lip-center
 pair at a fixed location in the output, scaled by ``crop_scale`` and offset by
@@ -11,7 +11,7 @@ pair at a fixed location in the output, scaled by ``crop_scale`` and offset by
 
 This is the same math as the reference's ``crop_image`` — the only thing
 that's removed is the legacy support for video (last_lmk tracking) and other
-landmark counts (we only feed it 203-point arrays).
+landmark counts. It takes 478 MediaPipe points only.
 """
 
 from __future__ import annotations
@@ -24,6 +24,24 @@ import numpy as np
 
 DTYPE = np.float32
 
+# For each of the 203 LivePortrait points, the nearest MediaPipe point. The
+# crop rect is the bounding box of the landmarks, so the 478-point array is
+# reduced to this subset first. Then the rect covers the same face area as
+# the reference crop did with 203 points.
+_PT478_AS_PT203 = [
+    33, 246, 161, 160, 160, 471, 159, 470, 158, 157, 469, 173, 133, 155, 154, 22, 153, 472, 23,
+    145, 144, 163, 110, 7, 382, 398, 384, 385, 385, 476, 386, 475, 387, 388, 474, 466, 359, 263,
+    249, 390, 254, 477, 373, 253, 374, 380, 252, 381, 61, 185, 184, 74, 39, 73, 37, 72, 38, 11,
+    11, 0, 267, 302, 271, 303, 304, 408, 291, 375, 321, 320, 405, 404, 314, 315, 17, 16, 84, 85,
+    181, 180, 90, 91, 146, 62, 76, 78, 95, 41, 81, 82, 12, 13, 312, 311, 310, 325, 306, 324, 318,
+    402, 316, 14, 15, 86, 178, 179, 89, 77, 127, 34, 227, 123, 93, 147, 132, 215, 58, 138, 172,
+    136, 150, 150, 149, 176, 148, 148, 152, 377, 377, 400, 378, 379, 379, 365, 397, 397, 288,
+    435, 361, 401, 323, 454, 447, 356, 356, 124, 70, 63, 105, 105, 66, 66, 65, 107, 107, 55,
+    221, 56, 28, 222, 27, 223, 224, 53, 46, 285, 336, 295, 296, 296, 334, 334, 293, 293, 300,
+    383, 276, 445, 283, 444, 282, 443, 442, 286, 441, 244, 174, 209, 48, 240, 97, 326, 460, 331,
+    429, 343, 464, 468, 473, 6, 5, 1, 164,
+]
+
 
 @dataclass(slots=True, frozen=True)
 class CropResult:
@@ -32,31 +50,15 @@ class CropResult:
     M_c2o: np.ndarray  # (3, 3) crop -> original
 
 
-def _parse_pt2_from_pt106(pts: np.ndarray) -> np.ndarray:
-    pt_left_eye = np.mean(pts[[33, 35, 40, 39]], axis=0)
-    pt_right_eye = np.mean(pts[[87, 89, 94, 93]], axis=0)
-    pt_center_eye = (pt_left_eye + pt_right_eye) / 2
-    pt_center_lip = (pts[52] + pts[61]) / 2
-    return np.stack([pt_center_eye, pt_center_lip], axis=0)
-
-
-def _parse_pt2_from_pt203(pts: np.ndarray) -> np.ndarray:
-    pt_left_eye = np.mean(pts[[0, 6, 12, 18]], axis=0)
-    pt_right_eye = np.mean(pts[[24, 30, 36, 42]], axis=0)
-    pt_center_eye = (pt_left_eye + pt_right_eye) / 2
-    pt_center_lip = (pts[48] + pts[66]) / 2
-    return np.stack([pt_center_eye, pt_center_lip], axis=0)
-
-
 def _parse_pt2(pts: np.ndarray) -> np.ndarray:
-    """Eye-center / lip-center pair from a landmark array. Supports the two
-    counts the loader actually uses (106 and 203)."""
-    n = pts.shape[0]
-    if n == 106:
-        return _parse_pt2_from_pt106(pts)
-    if n == 203:
-        return _parse_pt2_from_pt203(pts)
-    raise ValueError(f"Unsupported landmark count: {n}")
+    """Eye-center / lip-center pair from the MediaPipe face mesh."""
+    if pts.shape[0] != 478:
+        raise ValueError(f"Unsupported landmark count: {pts.shape[0]}")
+    pt_left_eye = np.mean(pts[[398, 263, 373, 386]], axis=0)
+    pt_right_eye = np.mean(pts[[33, 145, 159, 173]], axis=0)
+    pt_center_eye = (pt_left_eye + pt_right_eye) / 2
+    pt_center_lip = (pts[61] + pts[291]) / 2
+    return np.stack([pt_center_eye, pt_center_lip], axis=0)
 
 
 def _parse_rect_from_landmark(
@@ -69,7 +71,8 @@ def _parse_rect_from_landmark(
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Compute (center, size, angle) of the aligned bounding rect.
 
-    Bit-exact replica of the reference's helper for these landmark counts.
+    Same math as the reference's helper. The bounding box uses the 203-point
+    subset of the 478 points.
     """
     pt2 = _parse_pt2(pts)
     uy = pt2[1] - pt2[0]
@@ -80,6 +83,8 @@ def _parse_rect_from_landmark(
     angle = acos(float(ux[0]))
     if ux[1] < 0:
         angle = -angle
+
+    pts = pts[_PT478_AS_PT203]
 
     M = np.array([ux, uy])
     center0 = np.mean(pts, axis=0)

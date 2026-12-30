@@ -5,9 +5,8 @@ upstream licenses. The AVTR-1 weights and avatar assets are licensed
 separately — see [LICENSE](LICENSE).
 
 Bundled components (HuBERT, MODNet, grid_sample plugin) are Apache-2.0. The
-renderer pipeline depends on LivePortrait (MIT) and InsightFace
-(MIT code, **non-commercial research only** for pretrained models). The
-AVTR-1 motion-generator architecture derives from MIT-licensed research code.
+renderer pipeline depends on LivePortrait (MIT) and MediaPipe (Apache-2.0).
+The AVTR-1 motion-generator architecture derives from MIT-licensed research code.
 
 ---
 
@@ -91,26 +90,20 @@ redistribute LivePortrait checkpoints; build scripts pull repackaged ONNX
 graphs from
 [digital-avatar/ditto-talkinghead](https://huggingface.co/digital-avatar/ditto-talkinghead)
 (Apache-2.0), since the upstream LivePortrait release does not ship portable
-ONNX. The 203-point landmark model (`landmark203.onnx`) is part of
-LivePortrait.
+ONNX.
 
 - **Upstream:** https://github.com/KwaiVGI/LivePortrait
 - **License:** MIT, © 2024 Kuaishou Visual Generation and Interaction Center
 
-### InsightFace
+### MediaPipe
 
-The pipeline uses two InsightFace pretrained models, pulled at build time:
+Avatar registration uses the MediaPipe Face Landmarker. The `mediapipe`
+Python package and the `face_landmarker.task` model are both Apache-2.0.
+The model is downloaded from Google's public model bucket at first run.
+It is not redistributed in this repository.
 
-- `insightface_det.onnx` — SCRFD face detector
-- `landmark106.onnx` — 2D106 facial landmark detector
-
-InsightFace's **code** is MIT (no commercial restriction). InsightFace's
-**pretrained models** are licensed for non-commercial research purposes
-only. Commercial users must obtain a commercial license from InsightFace
-(deepinsight@gmail.com) or replace these models with permissively-licensed
-alternatives (e.g., MediaPipe BlazeFace + Face Landmarker).
-
-- **Upstream:** https://github.com/deepinsight/insightface
+- **Upstream:** https://github.com/google-ai-edge/mediapipe
+- **License:** Apache-2.0
 
 ---
 

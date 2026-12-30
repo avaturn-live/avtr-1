@@ -47,6 +47,8 @@ class ArtifactSource(NamedTuple):
     ``repo_id``: override source repo (default: the manager's ``repo_id``).
     ``repo_path``: path inside the override repo (default: same as ``path_in_repo``).
     ``revision``: override revision/branch (default: ``None`` → repo default branch).
+    ``url``: download from this URL instead of HuggingFace. Needs ``sha256``.
+    ``sha256``: expected SHA-256 hash of the file at ``url``.
     """
 
     path_in_repo: str
@@ -54,6 +56,8 @@ class ArtifactSource(NamedTuple):
     repo_id: str | None = None
     repo_path: str | None = None
     revision: str | None = None
+    url: str | None = None
+    sha256: str | None = None
 
 
 class ArtifactManager:
@@ -101,9 +105,12 @@ class ArtifactManager:
         path = self._artifact_path(name)
         if not path.exists():
             src = self._artifacts[name]
-            repo = src.repo_id or self._repo_id
-            rev = src.revision or self._revision
-            LOG.info("Downloading %r from %s@%s", name, repo, rev)
+            if src.url:
+                LOG.info("Downloading %r from %s", name, src.url)
+            else:
+                repo = src.repo_id or self._repo_id
+                rev = src.revision or self._revision
+                LOG.info("Downloading %r from %s@%s", name, repo, rev)
             self._download(name)
         return path
 
@@ -114,7 +121,28 @@ class ArtifactManager:
         else:
             self._download_file(name, src)
 
+    def _url_fetch_file(self, src: ArtifactSource, dest: Path) -> None:
+        import hashlib
+        import urllib.request
+
+        assert src.url is not None
+        if not src.sha256:
+            raise ValueError(f"Artifact from {src.url!r} needs a sha256.")
+        req = urllib.request.Request(src.url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req) as resp:
+            data = resp.read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != src.sha256:
+            raise RuntimeError(
+                f"SHA-256 mismatch for {src.url!r}: expected {src.sha256}, got {digest}"
+            )
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+
     def _download_file(self, name: str, src: ArtifactSource) -> None:
+        if src.url:
+            self._url_fetch_file(src, self._artifact_path(name))
+            return
         from huggingface_hub import hf_hub_download
 
         repo_id = src.repo_id or self._repo_id

@@ -170,7 +170,7 @@ async def process_audio_v3(
     pixel_format: PixelFormat = "yuv_i420",
     cfg_self_audio: float = 2.0,
     cfg_other_audio: float = 2.0,
-    cfg_kp: float = 4.0,
+    cfg_kp: float = 3.0,
     noise_alpha: float = 2.0,
     noise_trunc_z: float = 1.2,
 ) -> StreamingResponse:

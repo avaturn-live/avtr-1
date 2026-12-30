@@ -9,11 +9,7 @@ Storage layout under ``{AVTR1_LOCAL_STORAGE}/{HF_REVISION}/`` (or
     renderer_runtime_artifacts/
         appearance_extractor.onnx
         motion_extractor.onnx
-        landmark106.onnx
-        landmark203.onnx
-        insightface_det.onnx
-        blaze_face.onnx
-        face_mesh.onnx
+        face_landmarker.task         # MediaPipe FaceLandmarker
         libgrid_sample_3d_plugin.so  # locally built TRT plugin (not CC-specific)
     renderer_runtime_artifacts_cc/   # locally built, CC-specific TRT engines
         decoder_b5_fp16.engine
@@ -67,16 +63,21 @@ def _ditto(local_path: str, filename: str) -> ArtifactSource:
 _RUNTIME_ONNX_NAMES = [
     "appearance_extractor",
     "motion_extractor",
-    "landmark106",
-    "landmark203",
-    "insightface_det",
-    "blaze_face",
-    "face_mesh",
 ]
 RENDERER_RUNTIME_ARTIFACTS: dict[str, ArtifactSource] = {
     name: _ditto(f"renderer_runtime_artifacts/{name}.onnx", f"{name}.onnx")
     for name in _RUNTIME_ONNX_NAMES
 }
+# MediaPipe FaceLandmarker, used for avatar registration. It comes from
+# Google's public model bucket, not from the HF repo.
+RENDERER_RUNTIME_ARTIFACTS["face_landmarker"] = ArtifactSource(
+    "renderer_runtime_artifacts/face_landmarker.task",
+    url=(
+        "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+        "face_landmarker/float16/1/face_landmarker.task"
+    ),
+    sha256="64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+)
 RENDERER_RUNTIME_ARTIFACTS["warp_plugin"] = ArtifactSource(
     "renderer_runtime_artifacts/libgrid_sample_3d_plugin.so"
 )

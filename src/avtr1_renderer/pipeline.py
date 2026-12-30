@@ -123,6 +123,7 @@ class Pipeline[StateT]:
             download_workers: Parallel HuggingFace download threads per group.
         """
         from avtr1_renderer.avatar_loader import AvatarLoader
+        from avtr1_renderer.components.face_landmarker import MediaPipeLandmarker
 
         out_h, out_w = out_size
 
@@ -207,11 +208,10 @@ class Pipeline[StateT]:
             if "pasteback_mask" in mgr._artifacts
             else None
         )
+        landmarker = MediaPipeLandmarker(mgr.get_artifact_path("face_landmarker"))
         loader = AvatarLoader(
+            landmarker=landmarker,
             engine_files={
-                "insightface_det": mgr.get_artifact_path("insightface_det"),
-                "landmark106": mgr.get_artifact_path("landmark106"),
-                "landmark203": mgr.get_artifact_path("landmark203"),
                 "appearance_extractor": mgr.get_artifact_path("appearance_extractor"),
                 "motion_extractor": mgr.get_artifact_path("motion_extractor"),
             },
@@ -227,11 +227,13 @@ class Pipeline[StateT]:
         portraits_dir = Path(portraits_dir)
 
         registry: dict[str, Avatar] = {}
-        for avatar_id in (avatar_ids or []):
-            portrait = portraits_dir / f"{avatar_id}.png"
-            if not portrait.is_file():
-                raise FileNotFoundError(f"No portrait at {portrait}")
-            registry[avatar_id] = loader.load(portrait, avatar_id=avatar_id)
+        # The landmarker is used only here. Exit closes it.
+        with landmarker:
+            for avatar_id in (avatar_ids or []):
+                portrait = portraits_dir / f"{avatar_id}.png"
+                if not portrait.is_file():
+                    raise FileNotFoundError(f"No portrait at {portrait}")
+                registry[avatar_id] = loader.load(portrait, avatar_id=avatar_id)
 
         # --- Motion generator ------------------------------------------------
         motion_generator = AVTR1MotionGenerator(

@@ -3,13 +3,10 @@
 
 """``Avatar`` plus the loader that produces it from a portrait PNG.
 
-Owns its own TRT engines and runs the full registration cascade:
+Owns its own engines and runs the full registration cascade:
 
     PNG --(load + alpha-composite over WHITE)-->
-        face detect (insightface SCRFD)         --> bbox
-        landmark106 (from bbox)                 --> 106 lmk
-        crop to 224 (scale=1.5, vy_ratio=-0.1)  --> img_crop_224, M_c2o_224
-        landmark203 on the 224 crop             --> 203 lmk in original frame
+        face landmarker (MediaPipe, CPU)        --> 478 lmk in original frame
         crop to 512 (scale=2.6, vy_ratio=-0.1, rot)
                                                 --> img_crop_512, M_c2o
         appearance extractor on the 256 crop    --> f_s
@@ -35,8 +32,7 @@ import cv2
 import numpy as np
 import torch
 
-from avtr1_renderer.components.face_detection import detect_faces
-from avtr1_renderer.components.face_landmarks import landmark106, landmark203
+from avtr1_renderer.components.face_landmarker import MediaPipeLandmarker
 from avtr1_renderer.components.liveportrait.motion_extractor import extract_motion
 from avtr1_renderer.components.source_crop import crop_image, get_default_mask
 from avtr1_renderer.models.appearance_extractor import (
@@ -44,9 +40,6 @@ from avtr1_renderer.models.appearance_extractor import (
     AEOutput,
     AppearanceExtractorEngine,
 )
-from avtr1_renderer.models.face_detection import FaceDetEngine, FaceDetInput, FaceDetOutput
-from avtr1_renderer.models.landmark106 import Lm106Engine, Lm106Input, Lm106Output
-from avtr1_renderer.models.landmark203 import Lm203Engine, Lm203Input, Lm203Output
 from avtr1_renderer.models.motion_extractor import (
     MotionExtractorEngine,
     MotionInput,
@@ -54,10 +47,6 @@ from avtr1_renderer.models.motion_extractor import (
 )
 from avtr1_renderer.runtime import load_engine
 from avtr1_renderer.types import KPInfo
-
-# Constants previously held on the wrapper classes; the cascade below
-# uses them directly for the 224 crop (lm203's input size).
-_LM203_DSIZE = 224
 
 
 @dataclass(slots=True, frozen=True)
@@ -189,9 +178,11 @@ def _kornia_warp_affine(target: torch.Tensor, M_c2o: torch.Tensor, h: int, w: in
 class AvatarLoader:
     """Build ``Avatar`` instances from portrait PNGs.
 
-    Owns five engines (face det / landmark106 / landmark203 / appearance /
-    motion). The default ``engines_dir`` points at the portable ``.onnx``
-    files; registration runs once per portrait so the per-call latency
+    Owns two engines (appearance / motion) and uses a ``MediaPipeLandmarker``
+    for the face landmarks. The caller enters the landmarker
+    (``with landmarker:``) around the ``load`` calls.
+
+    The default ``engines_dir`` points at the portable ``.onnx`` files; registration runs once per portrait so the per-call latency
     isn't critical and the ONNX path skips the TRT build step. Pass an
     ``.engine`` directory if you have one and want the speedup.
 
@@ -201,6 +192,7 @@ class AvatarLoader:
     def __init__(
         self,
         *,
+        landmarker: MediaPipeLandmarker,
         engines_dir: str | Path | None = None,
         engine_files: dict[str, Path] | None = None,
         mask_template_path: str | Path | None = None,
@@ -220,15 +212,6 @@ class AvatarLoader:
 
         if engine_files is not None:
             # Explicit per-artifact paths — used when loading from ArtifactManager.
-            self.det: FaceDetEngine = load_engine(
-                engine_files["insightface_det"], FaceDetInput, FaceDetOutput
-            )
-            self.lmk106: Lm106Engine = load_engine(
-                engine_files["landmark106"], Lm106Input, Lm106Output
-            )
-            self.lmk203: Lm203Engine = load_engine(
-                engine_files["landmark203"], Lm203Input, Lm203Output
-            )
             self.appearance: AppearanceExtractorEngine = load_engine(
                 engine_files["appearance_extractor"], AEInput, AEOutput
             )
@@ -238,35 +221,16 @@ class AvatarLoader:
         else:
             engines_dir = Path(engines_dir)  # type: ignore[arg-type]
             s = engine_suffix
-            # The ``insightface_det`` / ``landmark*`` ONNX files don't carry the
-            # ``_fp16`` suffix; the TRT engines do. The ``_fpXX`` part is folded
-            # into the suffix string (e.g. ``"_fp16.engine"``) so callers can
-            # pick a different precision tag if needed.
+            # The ONNX files don't carry the ``_fp16`` suffix; the TRT engines
+            # do. The ``_fpXX`` part is folded into the suffix string (e.g.
+            # ``"_fp16.engine"``) so callers can pick a different precision
+            # tag if needed.
             if s == ".onnx":
-                det_name, lm106_name, lm203_name = (
-                    "insightface_det",
-                    "landmark106",
-                    "landmark203",
-                )
                 appearance_name = "appearance_extractor"
                 motion_name = "motion_extractor"
             else:
-                det_name, lm106_name, lm203_name = (
-                    "insightface_det_fp16",
-                    "landmark106_fp16",
-                    "landmark203_fp16",
-                )
                 appearance_name = "appearance_extractor_fp16"
                 motion_name = "motion_extractor_fp32"
-            self.det = load_engine(
-                engines_dir / f"{det_name}{s}", FaceDetInput, FaceDetOutput
-            )
-            self.lmk106 = load_engine(
-                engines_dir / f"{lm106_name}{s}", Lm106Input, Lm106Output
-            )
-            self.lmk203 = load_engine(
-                engines_dir / f"{lm203_name}{s}", Lm203Input, Lm203Output
-            )
             self.appearance = load_engine(
                 engines_dir / f"{appearance_name}{s}", AEInput, AEOutput
             )
@@ -274,6 +238,7 @@ class AvatarLoader:
                 engines_dir / f"{motion_name}{s}", MotionInput, MotionOutput
             )
 
+        self.landmarker = landmarker
         self.out_h = out_h
         self.out_w = out_w
         self.max_dim = max_dim
@@ -294,38 +259,20 @@ class AvatarLoader:
     # ---- crop pipeline ----
 
     def _crop_512(self, img_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Run det -> lm106 -> 224-crop -> lm203 -> 512-crop. Returns
-        ``(img_crop_512, M_c2o, lmk203_in_orig)``."""
-        det, _ = detect_faces(img_rgb, det=self.det)
-        if len(det) == 0:
-            raise RuntimeError("No face detected in source image.")
-        # Pick the largest box.
-        order = np.argsort(-(det[:, 2] - det[:, 0]) * (det[:, 3] - det[:, 1]))
-        bbox = det[order[0]]
-
-        lmk106_pts = landmark106(img_rgb, bbox, lm106=self.lmk106)
-
-        crop_224 = crop_image(
-            img_rgb,
-            lmk106_pts,
-            dsize=_LM203_DSIZE,
-            scale=1.5,
-            vx_ratio=0.0,
-            vy_ratio=-0.1,
-            flag_do_rot=True,
-        )
-        lmk203_pts = landmark203(crop_224.img_crop, crop_224.M_c2o, lm203=self.lmk203)
+        """Run landmarker -> 512-crop. Returns
+        ``(img_crop_512, M_c2o, landmarks_in_orig)``."""
+        lmk = self.landmarker(img_rgb)
 
         crop_512 = crop_image(
             img_rgb,
-            lmk203_pts,
+            lmk,
             dsize=512,
             scale=self.crop_cfg.scale,
             vx_ratio=self.crop_cfg.vx_ratio,
             vy_ratio=self.crop_cfg.vy_ratio,
             flag_do_rot=self.crop_cfg.flag_do_rot,
         )
-        return crop_512.img_crop, crop_512.M_c2o, lmk203_pts
+        return crop_512.img_crop, crop_512.M_c2o, lmk
 
     # ---- public ----
 
